@@ -33,6 +33,26 @@ Cross-compiling itself does **not** require sudo.
 
 ---
 
+## What you need
+
+This repo contains **only the build script and this README**. It does **not**
+include the plugin sources or the manual. To build, you also need to supply:
+
+1. **The `lsp-plugins` source tree** — download it from the official
+   [LSP Plugins (Linux Studio Plugins)](https://github.com/sudools/lsp-plugins)
+   project. The folder must contain a top-level `Makefile` and a `modules/`
+   directory (the script auto-detects it as `./lsp-plugins`, or pass it with
+   `--source DIR`).
+2. **The `lsp-plugins-doc` documentation folder** — from the same official
+   source (the docs shipped with the project). The folder **must be named
+   `lsp-plugins-doc`** (rename it if needed), or pass it with `--doc DIR`.
+
+Both are external dependencies — nothing else needs to be uploaded to this
+repository. The script installs any remaining build tools (including PHP and
+the GUI libraries) via MacPorts/Homebrew automatically.
+
+---
+
 ## The documentation folder — IMPORTANT: rename it to `lsp-plugins-doc`
 
 The script expects the documentation folder to be named exactly **`lsp-plugins-doc`**.
