@@ -1,207 +1,459 @@
-# LSP Plugins — Universal VST3 Build Script
+# LSP Plugins 1.2.38 — Universal macOS VST3 Build Script
 
-`build-lsp-plugins.sh` is a modular, self-contained build script that produces a
-**universal VST3** plugin bundle (**x86_64 + arm64**) with:
+`build-lsp-plugins.sh` builds a **self-contained universal VST3** bundle
+(**x86_64 + arm64**) of **LSP Plugins 1.2.38** for macOS, with:
 
-* the **Metal** backend (`metal_offscreen`),
-* **embedded documentation** (from the `lsp-plugins-doc` folder),
-* **runtime SIMD dispatch** preserved (SSE2→AVX-512 on x86_64, ASIMD on arm64),
-* a **self-contained** bundle (all GUI dylibs bundled inside `Contents/Frameworks/`,
-  no dependency on MacPorts/Homebrew paths at runtime),
-* ad-hoc codesigning.
+* **VST3 only** — CLAP, LV2, LADSPA and VST2 are disabled;
+* the **Metal** backend (`metal_offscreen`, in
+  `liblsp-r3d-metal-lib.dylib`, auto-discovered from `Contents/MacOS/` at
+  runtime);
+* **runtime SIMD dispatch** preserved — SSE2 through AVX-512 on x86_64 and
+  ASIMD on arm64;
+* **bundled GUI libraries** in per-architecture `Contents/Frameworks/`
+  directories, with no runtime dependency on MacPorts, Homebrew or
+  `/usr/local` libraries;
+* **embedded documentation** in `Contents/Documentation/` so the plugin's
+  "Plugin Manual" and "UI Manual" entries work from the bundle;
+* **ad-hoc code signing** and automatic verification.
 
-It is **VST3 only** (no CLAP/LV2/LADSPA). It builds the universal binary
-**regardless of whether it runs on an Intel (x86_64) or Silicon (arm64) Mac**,
-auto-detects the host architecture, and fetches dependencies from **MacPorts or
-Homebrew** depending on what is installed on the system.
+The same script works on an **Intel Mac** (builds x86_64 natively and arm64 by
+cross-compilation) and on an **Apple Silicon Mac** (builds arm64 natively and
+x86_64 by cross-compilation). It auto-detects **MacPorts** or **Homebrew** and
+uses whichever is available (MacPorts takes precedence if both are installed).
 
----
-
-## Prerequisites
-
-* macOS with **Xcode / Command Line Tools** (`clang`, `lipo`, `codesign`, `otool`,
-  `libtool`). Install with `xcode-select --install` if missing.
-* **GNU make** (`gmake`) — the system `/usr/bin/make` is fine on recent macOS,
-  but if `make` is GNU make 3.x you may need `brew install make` and use `gmake`.
-* **One** of: **MacPorts** (`/opt/local/bin/port`) or **Homebrew** (`brew`).
-  The script uses whichever is present (MacPorts takes precedence if both exist).
-* **PHP** (for the `doc` build feature) — installed automatically via the
-  package manager if missing (a `php8*` binary is also accepted).
-
-The first run may need `sudo` once to install packages via the package manager.
-Cross-compiling itself does **not** require sudo.
+This repository intentionally contains **only** `README.md` and
+`build-lsp-plugins.sh`. The source tree and documentation are external inputs
+(see below).
 
 ---
 
 ## What you need
 
-This repo contains **only the build script and this README**. It does **not**
-include the plugin sources or the manual. To build, you also need to supply:
+### 1. LSP Plugins 1.2.38 source tree
 
-1. **The `lsp-plugins` source tree** — download it from the official
-   [LSP Plugins (Linux Studio Plugins)](https://github.com/sudools/lsp-plugins)
-   project. The folder must contain a top-level `Makefile` and a `modules/`
-   directory (the script auto-detects it as `./lsp-plugins`, or pass it with
-   `--source DIR`).
-2. **The `lsp-plugins-doc` documentation folder** — from the same official
-   source (the docs shipped with the project). The folder **must be named
-   `lsp-plugins-doc`** (rename it if needed), or pass it with `--doc DIR`.
+Download the **official LSP Plugins 1.2.38** source from:
 
-Both are external dependencies — nothing else needs to be uploaded to this
-repository. The script installs any remaining build tools (including PHP and
-the GUI libraries) via MacPorts/Homebrew automatically.
+<https://github.com/lsp-plugins/lsp-plugins>
 
----
+The tree must be version 1.2.38 (`ARTIFACT_VERSION = 1.2.38` and
+`ARTIFACT_ID = LSP_PLUGINS` in `project.mk`) and contain the normal top-level
+`Makefile`, `project.mk`, `modules/`, `make/`, etc. Other versions are rejected.
 
-## The documentation folder — IMPORTANT: rename it to `lsp-plugins-doc`
+Place it next to the script as `lsp-plugins/` or `lsp-plugins-source/`, or pass
+`--source DIR`. The script must be able to write to the source tree: it applies
+its embedded overlay there and creates `.build-x86_64/` and `.build-arm64/`
+inside it.
 
-The script expects the documentation folder to be named exactly **`lsp-plugins-doc`**.
+### 2. Documentation folder named `lsp-plugins-doc`
 
-If your download is named something else (for example `lsp-plugins-doc-1.2.38`),
-**rename it** before running:
+Provide the documentation folder shipped with LSP Plugins 1.2.38 (it may
+arrive with a versioned name such as `lsp-plugins-doc-1.2.38`, which must be
+renamed). It must contain at least:
 
-```sh
-mv lsp-plugins-doc-1.2.38 lsp-plugins-doc
-```
-
-or pass it explicitly with `--doc /path/to/lsp-plugins-doc`.
-
-Expected layout (the script copies this folder's *contents* into the bundle's
-`Contents/Documentation/`):
-
-```
+```text
 lsp-plugins-doc/
-  index.html
-  css/  fonts/  img/
   html/
-    controls.html          <- "UI Manual"
-    plugins/<uid>.html     <- "Plugin Manual" (one per plugin)
-    development/  tutorials/  ...
+    controls.html          # "UI Manual"
+    plugins/<uid>.html     # "Plugin Manual" pages (one or more)
 ```
 
-The plugin looks for `html/controls.html` (UI manual) and `html/plugins/<uid>.html`
-(plugin manual) inside `Contents/Documentation/`, so those paths must exist.
-The script warns if they are missing.
+The folder **basename must be exactly `lsp-plugins-doc`** (for example, rename
+`lsp-plugins-doc-1.2.38` to `lsp-plugins-doc`). Place it next to the script as
+`lsp-plugins-doc/`, or pass `--doc /path/to/lsp-plugins-doc`.
+
+The script copies the **contents** of this folder directly into the bundle's
+`Contents/Documentation/` (it does not nest a `lsp-plugins-doc/` directory
+inside it). Missing `html/controls.html`, missing `html/plugins/*.html`, or a
+wrong directory basename are fatal errors, not warnings.
+
+### 3. macOS build environment
+
+* macOS with **Xcode Command Line Tools** installed (`xcode-select --install`):
+  `clang`/`clang++` with both x86_64 and arm64 slices, macOS SDK, `lipo`,
+  `otool`, `install_name_tool`, `codesign`, `ditto`, `plutil`, `nm`, `ar`,
+  `ranlib`, `strip`, `ld`, `tar`, `curl`, `gzip`, `base64`, `shasum`, `file`,
+  `xcrun`.
+* **GNU make 4.4.1 or newer** (`gmake` via MacPorts, `make` via Homebrew).
+  macOS's `/usr/bin/make` is GNU Make 3.81 and is **not** sufficient. The
+  script finds a suitable GNU make and can install one for you.
+* **CMake**, **Meson**, **Ninja**, **pkg-config/pkgconf** and **PHP** (PHP is
+  used by LSP Plugins' `doc` build feature and to validate `moduleinfo.json`).
+* **One package manager**:
+  * **MacPorts** (`/opt/local/bin/port`), or
+  * **Homebrew** (`/opt/homebrew/bin/brew` or `/usr/local/bin/brew`).
+
+Any missing build tools or native GUI libraries are installed automatically via
+the detected package manager. MacPorts installations use `sudo` (the script
+prompts when interactive, or uses `sudo -n` and tells you the exact command if
+a password is required). Cross-compiling the other architecture's GUI libraries
+does **not** require `sudo`.
 
 ---
 
-## Usage
+## Quick start
 
 ```sh
-# build into ./dist (auto-detects ./lsp-plugins and ./lsp-plugins-doc)
+# From the directory containing build-lsp-plugins.sh, lsp-plugins/ and
+# lsp-plugins-doc/:
 ./build-lsp-plugins.sh
+```
 
-# with explicit inputs + install to the system VST3 folder
-./build-lsp-plugins.sh --source /path/to/lsp-plugins --doc /path/to/lsp-plugins-doc \
-                       --output ./dist --install
+This creates the verified bundle at `<script-dir>/dist/lsp-plugins.vst3` and
+leaves build trees in the source tree.
 
-# clean rebuild (removes .build / .build-arm64 first)
-./build-lsp-plugins.sh --clean
+```sh
+# Explicit paths, clean build, then install to the per-user VST3 folder:
+./build-lsp-plugins.sh --clean \
+  --source /path/to/lsp-plugins \
+  --doc /path/to/lsp-plugins-doc \
+  --output /path/to/output \
+  --install
 
-# control parallelism / cross-lib prefix / fail-fast on missing cross libs
-./build-lsp-plugins.sh --jobs 8
-./build-lsp-plugins.sh --cross-prefix /path/to/cross-gui
+# Limit parallelism:
+./build-lsp-plugins.sh --jobs 4
+
+# Reuse an existing validated cross-architecture GUI prefix:
+./build-lsp-plugins.sh --cross-prefix /path/to/cross-gui-arm64
+
+# Fail instead of building/downloading missing cross GUI libraries:
 ./build-lsp-plugins.sh --no-cross-build
 ```
 
-Options:
+With `--install`, after the output bundle has been verified, the script replaces
+`~/Library/Audio/Plug-Ins/VST3/lsp-plugins.vst3` using `ditto` and verifies the
+installed bundle again.
+
+---
+
+## Options
 
 | Option | Description |
 |---|---|
-| `--source DIR` | lsp-plugins source tree (default: `./lsp-plugins`, `./lsp-plugins-source`) |
-| `--doc DIR` | documentation folder (default: `./lsp-plugins-doc`); **must be named `lsp-plugins-doc`** |
-| `--output DIR` | output directory for the universal bundle (default: `./dist`) |
-| `--install` | also copy the result to `~/Library/Audio/Plug-Ins/VST3/` |
-| `--jobs N` | parallel make jobs (default: `nproc`) |
-| `--clean` | remove build directories before building |
-| `--cross-prefix DIR` | prefix for cross-arch GUI libs (default: auto; reuses `~/arm64-libs` when valid, else `./cross-gui-<arch>`) |
-| `--no-cross-build` | fail if cross-arch GUI libs are missing instead of building them from source |
-| `-h`, `--help` | show help |
+| `--source DIR` | LSP Plugins 1.2.38 source tree. Auto-detected as `lsp-plugins/` or `lsp-plugins-source/` next to the script, then in the current directory. |
+| `--doc DIR` | Documentation folder. Auto-detected as `lsp-plugins-doc/` next to the script, then in the current directory. Its basename **must** be `lsp-plugins-doc` and it must contain `html/controls.html` and `html/plugins/*.html`. |
+| `--output DIR` | Directory in which to create `lsp-plugins.vst3`. Default: `<script-dir>/dist`. Relative paths are resolved against the current directory. Only `lsp-plugins.vst3` inside this directory is replaced. |
+| `--install` | Copy the verified bundle to `~/Library/Audio/Plug-Ins/VST3/lsp-plugins.vst3` and verify the installed copy. |
+| `--jobs N` | Parallel make/meson jobs. `N` must be a positive integer. Default: detected CPU count. |
+| `--clean` | Before building, remove `$SOURCE_DIR/.build-x86_64`, `$SOURCE_DIR/.build-arm64`, legacy `$SOURCE_DIR/.build`, `$SOURCE_DIR/.config.mk` and `$SOURCE_DIR/arm64.config.mk`. Does not remove the output bundle, cross prefixes or the download cache. |
+| `--cross-prefix DIR` | Use an existing cross-architecture GUI prefix after validating it. The prefix is **never modified**. See [Cross-architecture GUI libraries](#cross-architecture-gui-libraries). |
+| `--no-cross-build` | Fail if the cross-architecture GUI prefix is missing or invalid instead of building it from source. |
+| `-h`, `--help` | Print usage and exit. |
 
-Output: `dist/lsp-plugins.vst3` (universal, signed). With `--install` it is also
-copied to `~/Library/Audio/Plug-Ins/VST3/lsp-plugins.vst3`.
-
----
-
-## How it works (modular phases)
-
-1. **Detect** host architecture (`x86_64` Intel / `arm64` Silicon) and package
-   manager (MacPorts vs Homebrew).
-2. **Tools + PHP**: ensure `cmake`, `meson`, `ninja`, `pkg-config`, `php` are
-   installed via the detected package manager.
-3. **GUI libraries for BOTH architectures:**
-   * *native* arch → from the package manager (`port install`/`brew install`
-     cairo, fontconfig, freetype, libpng, pixman, zlib, expat).
-   * *cross* arch (the one that is not the host) → **built from source** into a
-     local prefix, because macOS package managers are single-arch. Recipe:
-     static `zlib, expat, freetype, libpng, fontconfig` (`--disable-shared`) and
-     shared `pixman, cairo` (meson). cairo ends up dynamically linking only
-     `libcairo` + `libpixman`; the rest are static inside cairo.
-   This dual approach is what makes a **universal binary possible on either
-   host**: Intel builds x64 native + arm64 cross; Silicon builds arm64 native +
-   x64 cross.
-4. **Configure + build per architecture** using the project's own `make config`
-   generator (with pkg-config wrappers so target and host resolve the correct
-   prefixes), then build `lsp-dsp-lib` (runtime SIMD dispatch objects),
-   `lsp-r3d-metal-lib` (Metal backend), and `lsp-plugin-fw` (VST3+UI). The
-   native side is also bundled (`bundle_vst3`). Because the module Makefiles
-   don't all include `make/tools.mk` (which sets the `-arch`/`-shared` link
-   flags), the script passes `SO_FLAGS` explicitly so every link targets the
-   correct architecture.
-5. **Assemble the universal bundle:** lipo the plugin + Metal dylibs
-   (x64 + arm64), bundle the per-arch GUI dylibs under
-   `Contents/Frameworks/{x86_64,arm64}/`, embed the docs into
-   `Contents/Documentation/`, rewrite rpaths/install names to `@rpath`/`@loader_path`
-   so the bundle is self-contained, and ad-hoc codesign.
-6. **Install + verify:** lipo archs, codesign verify, doc count, GUI dylib counts,
-   and a loader smoke test (if `tools/test-bundle` is present).
+`--source`, `--doc`, `--output` and `--cross-prefix` require a non-empty,
+non-option-like argument. Unknown options and invalid `--jobs` values are fatal.
 
 ---
 
-## Runtime SIMD dispatch (preserved)
+## What the script does
 
-The build does **not** flatten SIMD into a single baseline. Per the project's
-build:
+1. **Detects the host** (`x86_64` or `arm64`) and the other architecture to
+   cross-build (`CROSS_ARCH`), plus MacPorts or Homebrew.
+2. **Validates inputs**: source version/layout and documentation basename and
+   required manual pages.
+3. **Checks Xcode tools, both compiler architecture slices and the macOS SDK**.
+4. **Ensures build tools** (`cmake`, `meson`, `ninja`, `pkg-config`/`pkgconf`,
+   `php`, GNU make >= 4.4.1), installing missing ones through the package
+   manager. MacPorts package names used include `gmake`, `pkgconfig`, `php`,
+   `cmake`, `meson`, `ninja`; Homebrew uses `make`, `pkgconf`, `php`, `cmake`,
+   `meson`, `ninja`.
+5. **Ensures native GUI libraries** through the package manager with isolated
+   pkg-config wrappers in `<script-dir>/.pc-wrappers/`. Required modules:
+   `cairo`, `fontconfig`, `freetype2`, `libpng`, `pixman-1`, `zlib`, `expat`.
+   MacPorts packages: `cairo`, `fontconfig`, `freetype`, `libpng`, `libpixman`,
+   `zlib`, `expat`; Homebrew packages: `cairo`, `fontconfig`, `freetype`,
+   `libpng`, `pixman`, `zlib`, `expat`.
+6. **Resolves or builds cross-architecture GUI libraries** (detailed below).
+7. **Applies the embedded overlay** to the 1.2.38 source tree.
+8. **Generates upstream configs and builds both architecture slices**.
+9. **Assembles, signs and verifies the universal bundle**.
+10. Optionally **installs** and re-verifies the installed bundle.
 
-* **x86_64** — SSE2/SSE3/SSSE3/SSE4/AVX/AVX2 baseline (`-march=haswell -mavx2`)
-  plus per-file AVX-512 objects (`-mavx512f -mavx512vl`) defined in the
-  `lsp-dsp-lib` Makefile.
-* **arm64** — `-arch arm64` baseline plus per-file ASIMD objects
-  (`-march=armv8-a+simd`) in the `lsp-dsp-lib` Makefile.
+### Embedded 1.2.38 compatibility/Metal overlay
 
-Dispatch is at runtime via `lsp::cpuid()`/function pointers, so the same binary
-selects the widest available path on the host CPU. The script preserves these
-flags (it does not override the per-file EXT_FLAGS rules) and passes the correct
-baseline `-march`/`-arch` per architecture.
+The script carries a SHA-256-verified embedded archive of **22 files**: 8
+modified upstream files (build metadata/dependencies, VST3 bundle packaging,
+documentation path resolution, macOS runtime/file-stream compatibility) and 14
+new files implementing the `lsp-r3d-metal-lib` Metal module. It checks the
+archive checksum and exact member list, rejects unsafe paths, extracts it into
+the source tree, and verifies marker symbols. Applying it is idempotent, so
+re-running the script on an already-overlaid 1.2.38 tree is safe. No manual
+patch step is required.
+
+### Configuration and compilation
+
+For each architecture, the script asks LSP Plugins' own
+`make/configure.mk config` target to generate an upstream config:
+
+| Build | Directory | Config file |
+|---|---|---|
+| x86_64 | `<source>/.build-x86_64` | `<source>/.build-x86_64/config.mk` |
+| arm64 | `<source>/.build-arm64` | `<source>/.build-arm64/config.mk` |
+
+The script passes the target/host architecture, baseline flags, feature lists
+and pkg-config/PHP wrappers on the `make` command line. It **does not** override
+upstream `CFLAGS`, `CXXFLAGS` or link flags manually. The generated config is
+then validated:
+
+* `ARCHITECTURE` / `HOST_ARCHITECTURE` are the normalized upstream values
+  (`x86_64` and `aarch64`);
+* required features `doc`, `ui`, `vst3` are enabled, forbidden features `clap`,
+  `ladspa`, `lv2`, `vst2` are absent, and `crosscompile` is present only for
+  the cross slice;
+* `-arch` and baseline `-march` flags are present in both target and host
+  compiler/link flag variables, with `-march=x86-64` for x86_64 and
+  `-march=armv8-a` for arm64;
+* GUI pkg-config variables are non-empty: `LIBCAIRO_CFLAGS`,
+  `LIBCAIRO_LDFLAGS`, `HOST_LIBCAIRO_CFLAGS`, `HOST_LIBCAIRO_LDFLAGS`,
+  `LIBFONTCONFIG_CFLAGS`, `LIBFONTCONFIG_LDFLAGS`, `LIBFREETYPE_CFLAGS` and
+  `LIBFREETYPE_LDFLAGS`.
+
+For each architecture the script builds:
+
+1. `lsp-dsp-lib` — SIMD dispatch library;
+2. `lsp-r3d-metal-lib` — Metal backend;
+3. `lsp-plugin-fw` target `vst3` — the VST3 plugin with UI and documentation
+   support.
+
+For the native slice it also runs the upstream `bundle_vst3` target to produce
+the upstream `Info.plist`, `PkgInfo`, `Resources/` and native bundle layout.
+
+#### Runtime SIMD dispatch
+
+The script preserves LSP Plugins' per-file SIMD build rules:
+
+* **x86_64**: baseline `-march=x86-64 -m64 -arch x86_64` (SSE2). Higher ISA
+  variants (SSE3, SSSE3, SSE4, AVX, AVX2, AVX-512) are compiled as separate
+  objects by `lsp-dsp-lib` and selected at runtime by CPU dispatch.
+* **arm64**: baseline `-arch arm64 -march=armv8-a`; ASIMD variants are built
+  as separate objects and selected at runtime.
+
+The script does not flatten dispatch into a single high-ISA baseline.
+
+### Metal backend
+
+The overlay builds `liblsp-r3d-metal-lib.dylib`. The universal copy is placed
+in `Contents/MacOS/` alongside `lsp-plugins`. The plugin locates the Metal
+library at runtime by scanning `Contents/MacOS/` for the `lsp-r3d` Metal
+library name (no hard-coded `/opt/local`, `/opt/homebrew` or `/usr/local`
+path); the Metal library itself links only system libraries. The runtime
+harness explicitly loads it from the bundle and verifies its exported factory
+and version symbols.
 
 ---
 
-## Layout / artifacts
+## Cross-architecture GUI libraries
 
-* Build dirs (per arch): `lsp-plugins/.build` (x86_64) and
-  `lsp-plugins/.build-arm64` (arm64). Configs: `lsp-plugins/.config.mk`,
-  `lsp-plugins/arm64.config.mk`.
-* Cross-arch GUI prefix: `~/arm64-libs` (reused when valid) or
-  `./cross-gui-<arch>/` (built from source).
-* Generated pkg-config wrappers: `./.pc-wrappers/`.
-* Output: `dist/lsp-plugins.vst3`.
+macOS package managers provide libraries for the host architecture only. To
+build a universal plugin, the non-host slice's GUI libraries must be separate
+libraries of the target architecture. The script uses static `zlib`, `expat`,
+`freetype`, `libpng` and `fontconfig`, plus shared `pixman` and `cairo`, built
+from pinned sources:
 
-Inside the bundle the x64 GUI dylibs live in
-`Contents/Frameworks/x86_64/` and the arm64 ones in
-`Contents/Frameworks/arm64/`, loaded via `@rpath`/`@loader_path`.
+| Component | Version | Linkage |
+|---|---|---|
+| zlib | 1.3.1 | static |
+| expat | 2.6.4 | static |
+| freetype | 2.14.3 | static |
+| libpng | 1.6.43 | static |
+| fontconfig | 2.15.0 | static |
+| pixman | 0.43.4 | shared |
+| cairo | 1.18.4 | shared |
+
+Archives are downloaded with `curl` and cached by filename in
+`<script-dir>/sources/`. The cross build uses a Meson cross file pointing at the
+absolute compiler/tool paths and a dedicated pkg-config wrapper, and records its
+output in `<prefix>/build.log`. `fontconfig.pc` is adjusted during the build so
+that cairo's link of static fontconfig emits `-lexpat`. After installation the
+script validates the resulting prefix.
+
+### Prefix resolution order
+
+1. **`--cross-prefix DIR`** — validated for the target architecture. If valid,
+   used as-is and **never modified**; if invalid, the script exits with the
+   validation reason. Even with `--no-cross-build`, an explicit prefix is only
+   validated, never rebuilt.
+2. **`~/arm64-libs`** — checked only when the target architecture is `arm64`.
+   If it is a valid arm64 prefix it is reused; otherwise it is ignored (the
+   script logs why and continues). It is never modified or deleted.
+3. **`<script-dir>/cross-gui-<target>`** — if present and valid, reused. If
+   present but invalid it is rebuilt in place (unless `--no-cross-build`).
+4. **Build from source** into `<script-dir>/cross-gui-<target>` unless
+   `--no-cross-build` was given. Only this script-managed local prefix may be
+   deleted/recreated.
+
+`<target>` is `arm64` on an Intel host and `x86_64` on an Apple Silicon host.
+
+### Prefix validation
+
+A cross prefix is accepted only if it has the required `libcairo.2.dylib`,
+`libpixman-1.0.dylib`, `libz.a`, `libexpat.a`, `libfreetype.a`,
+`libfontconfig.a`, `libpng16.a` (plus the development symlinks and headers),
+the seven pkg-config files (`cairo`, `fontconfig`, `freetype2`, `libpng`,
+`pixman-1`, `zlib`, `expat`), the required target architecture in the
+libraries, working `pkg-config --cflags --libs` for every module, `.pc`
+prefixes that match the prefix directory, and for `libcairo.2.dylib` and
+`libpixman-1.0.dylib` install names inside the prefix (or system/`@rpath`),
+dependencies that exist inside the prefix or are system libraries, and no
+rpath entries pointing outside the prefix (other than `@loader_path` or
+`@executable_path`).
+
+---
+
+## Bundle contents and assembly
+
+The output is `lsp-plugins.vst3`:
+
+```text
+lsp-plugins.vst3/
+  Contents/
+    Info.plist
+    PkgInfo
+    Resources/                 (upstream VST3 metadata/resources)
+    MacOS/
+      lsp-plugins              (universal: x86_64 + arm64)
+      liblsp-r3d-metal-lib.dylib (universal: x86_64 + arm64)
+    Frameworks/
+      x86_64/*.dylib           (GUI libraries for the x86_64 slice)
+      arm64/*.dylib            (GUI libraries for the arm64 slice)
+    Documentation/             (contents of lsp-plugins-doc/)
+      html/controls.html
+      html/plugins/<uid>.html
+      ...
+    _CodeSignature/
+```
+
+Assembly is done per slice:
+
+* Both architecture slices of the plugin and Metal library are staged as thin
+  binaries. `lipo -create` produces the exact two-architecture universal
+  binaries.
+* A breadth-first search collects every non-system transitive dependency of
+  each plugin slice into that slice's temporary frameworks directory, thinning
+  universal dependencies as needed. The Metal library must depend only on
+  system libraries.
+* Non-system install names are rewritten to `@rpath/<basename>`; existing
+  `LC_RPATH` entries are removed. The plugin gets
+  `@loader_path/../Frameworks/<arch>` (and `@loader_path` only if it has a
+  Metal dependency), the Metal library gets `@loader_path`, and each bundled
+  GUI library gets `@loader_path` plus an ID of `@rpath/<basename>`.
+* `Info.plist`, `PkgInfo` and `Resources/` are copied from the native upstream
+  bundle. Documentation is copied directly into `Contents/Documentation/`.
+* Every nested dylib, the Metal library, the plugin binary and the final
+  bundle are signed ad-hoc with `codesign --force --sign -`.
+
+The two architecture slices have independent `Frameworks/` directories because
+the native package-manager closure and the static-linked cross prefix have
+different library sets. Only the system libraries (`/usr/lib`,
+`/System/Library`, `/Library/Apple`) remain external.
+
+---
+
+## Verification performed automatically
+
+Before reporting success — and again on the installed copy after `--install` —
+the script verifies:
+
+* `Info.plist` passes `plutil -lint` and has `CFBundleExecutable=lsp-plugins`;
+  `PkgInfo` starts with `BNDL`; `Resources/moduleinfo.json` is valid JSON.
+* Documentation exists under `Contents/Documentation/`, contains
+  `html/controls.html` and at least one `html/plugins/*.html`, is not nested
+  under `lsp-plugins-doc/`, and has the same file and plugin-manual counts as
+  the source documentation folder.
+* The plugin and Metal binaries each have exactly two architectures: `x86_64`
+  and `arm64`.
+* For **each** slice (plugin and Metal slices extracted with `lipo -thin`;
+  bundled GUI dylibs checked in place):
+  * exact expected architecture;
+  * expected `LC_ID_DYLIB` (`@rpath/lsp-plugins`, `@rpath/liblsp-r3d-metal-lib.dylib`,
+    or `@rpath/<basename>` for GUI libraries);
+  * no absolute non-system dependency; every non-system dependency resolves
+    inside `Contents/Frameworks/<arch>` (or, for the plugin, the bundled Metal
+    library);
+  * only the allowed `LC_RPATH` entries;
+  * required bundled `libcairo.2.dylib` and `libpixman-1.0.dylib` exist in the
+    slice's frameworks directory.
+* `codesign --verify --deep --strict --verbose=2` passes.
+* **Runtime test of the host slice only**: a small C harness is compiled for
+  the host architecture and `dlopen`s the bundle's plugin (`RTLD_NOW`), resolves
+  `GetPluginFactory`/`_GetPluginFactory`, `dlopen`s the bundle's Metal library,
+  resolves `lsp_r3d_factory`, `lsp_r3d_iface_version` and `lsp_module_version`,
+  and calls `lsp_r3d_factory(0)`, requiring a non-NULL result. The process runs
+  with `DYLD_PRINT_LIBRARIES=1`; every loaded path must be a system library,
+  the harness, or a library inside the bundle's host architecture. The audit
+  requires the bundle plugin, Metal library, bundled `libcairo.2.dylib` and
+  `libpixman-1.0.dylib` to be loaded, and rejects external or wrong-architecture
+  paths.
+* The **non-host slice is verified structurally only** (architecture, IDs,
+  dependencies, rpaths, signatures); it is not executed on the host. On Intel,
+  arm64 is structural; on Apple Silicon, x86_64 is structural.
+
+---
+
+## Generated files and caches
+
+All script-managed side files live next to the script unless noted:
+
+| Path | Purpose |
+|---|---|
+| `<script-dir>/dist/lsp-plugins.vst3` | Default output bundle (`--output` overrides). |
+| `<script-dir>/.pc-wrappers/` | Generated isolated pkg-config wrappers (`pc-native`, `pc-cross-<arch>`) and Meson cross file(s). |
+| `<script-dir>/sources/` | Downloaded cross GUI source archives (cached by filename). |
+| `<script-dir>/cross-gui-<arch>/` | Script-managed cross GUI prefix (created when building locally), with extracted source/build trees in `src/` and `build.log`. |
+| `~/arm64-libs/` | Optional, pre-existing arm64 prefix that may be reused when valid; never modified. |
+| `<source>/.build-x86_64/` | x86_64 build tree and `config.mk`. |
+| `<source>/.build-arm64/` | arm64 build tree and `config.mk`. |
+| `~/Library/Audio/Plug-Ins/VST3/lsp-plugins.vst3` | Installed bundle when `--install` is used. |
+
+`--clean` only removes the five legacy/current build paths inside the source
+tree listed in the options table. The output bundle is replaced only during
+assembly, and sources, caches, wrappers and cross prefixes are not removed by
+`--clean`.
 
 ---
 
 ## Troubleshooting
 
-* **"Documentation folder ... MUST be named 'lsp-plugins-doc'"** → rename the
-  folder (see above) or pass `--doc DIR`.
-* **"LIBCAIRO_LDFLAGS empty"** → the pkg-config wrapper/prefix is wrong; ensure
-  the native GUI libs (cairo/fontconfig/freetype) are installed for the host,
-  or the cross prefix has been built.
-* **Cross GUI build fails** → see `<cross-prefix>/build.log`; ensure downloads
-  succeed (or pre-place tarballs in `./sources/`).
-* **arm64 cannot be run-tested on an Intel Mac** — the arm64 slice is verified
-  structurally (lipo/otool/nm/codesign) and by the x64 loader smoke test; a
-  runtime GUI smoke test on Apple Silicon is recommended.
-* Scripts use `sed -i ''` (BSD sed) — macOS native.
+* **`Documentation folder MUST be named 'lsp-plugins-doc'`** — rename the
+  folder so its basename is exactly `lsp-plugins-doc` (for example
+  `mv lsp-plugins-doc-1.2.38 lsp-plugins-doc`) or pass
+  `--doc /path/to/lsp-plugins-doc`. The path printed by the error includes the
+  exact `mv` command suggestion.
+* **Missing `html/controls.html` or `html/plugins/*.html`** — the documentation
+  folder is incomplete or is not the LSP Plugins docs folder; the script exits
+  instead of producing a bundle without manuals.
+* **`Unsupported LSP Plugins source version`** — download the official 1.2.38
+  source from <https://github.com/lsp-plugins/lsp-plugins>, not another
+  release. Ensure the directory contains `project.mk`, `Makefile` and
+  `modules/`.
+* **`GNU make >= 4.4.1 is required`** — install it with
+  `sudo port install gmake` (MacPorts) or `brew install make` (Homebrew), or let
+  the script install it when a package manager is present. Apple's `/usr/bin/make`
+  is too old.
+* **Missing build tools / no package manager** — install MacPorts or Homebrew
+  and re-run; the script reports the exact missing tools. If a MacPorts install
+  needs a password in a non-interactive session, run the suggested
+  `sudo port install ...` command manually and re-run.
+* **Cross GUI build or validation fails** — inspect the reported validation
+  reason and `<prefix>/build.log` (for a local build,
+  `<script-dir>/cross-gui-<arch>/build.log`). Archives must be downloadable
+  with `curl` and extractable (`.tar.xz` support via `xz` or libarchive
+  `tar`); check `<script-dir>/sources/` for cached files. Use
+  `--cross-prefix` for a known-good prefix or `--no-cross-build` for fail-fast
+  behavior.
+* **Explicit prefix rejected** — `--cross-prefix` is never rebuilt or modified.
+  Confirm its required files, architectures, `.pc` prefixes and dependencies
+  with the validation message; rebuild a fresh script-managed prefix by
+  omitting `--cross-prefix` (after removing or ignoring the invalid prefix).
+* **`Runtime harness failed` or `Runtime audit` failure** — the host slice
+  loaded an external, wrong-architecture or missing library, or the Metal
+  library/factory failed to load. Run outside any custom `DYLD_*` injection
+  environment and check the printed `runtime harness stderr` tail. On the other
+  architecture, only structural checks are available; run the script on that
+  architecture for a native runtime test.
+* **Manuals in the DAW** — make sure `Contents/Documentation/html/controls.html`
+  and `Contents/Documentation/html/plugins/<uid>.html` exist in the installed
+  bundle (verification checks this). Reinstall with `--install` after a fresh
+  build; do not copy only the plugin binary away from its bundle.
+* **Where did my build go?** — default output is `<script-dir>/dist`, not
+  necessarily `./dist` if you invoked the script by path from another working
+  directory. Use `--output` to control it explicitly.
